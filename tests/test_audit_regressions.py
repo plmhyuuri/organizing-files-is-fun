@@ -35,7 +35,7 @@ def _make_dataset(base: Path, n: int = 6) -> None:
 
 # 1. Mid-batch movement failure preserves undo history for completed moves.
 
-def test_mid_batch_failure_preserves_completed_moves(tmp_path: Path, monkeypatch):
+def test_mid_batch_failure_preserves_completed_moves(tmp_path: Path, monkeypatch, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     _write(base, "a_sat.txt", "collegeboard practice test 1")
@@ -76,7 +76,7 @@ def test_mid_batch_failure_preserves_completed_moves(tmp_path: Path, monkeypatch
 
 # 2. Category name collides with existing file.
 
-def test_category_name_collision_with_file_is_safe(tmp_path: Path, capsys):
+def test_category_name_collision_with_file_is_safe(tmp_path: Path, capsys, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     # Create a file named 'SAT' where a category dir would be needed.
@@ -181,7 +181,7 @@ def test_partial_undo_preserves_unresolved_entries(tmp_path: Path, monkeypatch):
 
 # 5. Dry-run makes no filesystem changes.
 
-def test_dry_run_creates_no_directories_or_history(tmp_path: Path):
+def test_dry_run_creates_no_directories_or_history(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     _write(base, "sat_math.txt", "collegeboard practice")
@@ -218,7 +218,7 @@ def test_history_file_inside_target_is_not_organized(tmp_path: Path):
     assert not (base / "SAT" / "history.json").exists()
 
 
-def test_explicit_history_path_is_excluded_even_if_supported(tmp_path: Path):
+def test_explicit_history_path_is_excluded_even_if_supported(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     # Make history file a supported extension to prove exclusion by path.
@@ -245,7 +245,7 @@ def test_multiple_collisions_get_unique_names(tmp_path: Path):
 
 # 8. Lock prevents concurrent run (best-effort).
 
-def test_organize_lock_prevents_concurrent_run(tmp_path: Path):
+def test_organize_lock_prevents_concurrent_run(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     _write(base, "sat_one.txt", "collegeboard practice")
@@ -361,7 +361,7 @@ def test_empty_document_is_not_confidently_classified(tmp_path: Path):
     assert pred.alternatives == []
 
 
-def test_empty_document_with_rule_match_goes_to_review_not_auto(tmp_path: Path):
+def test_empty_document_with_rule_match_goes_to_review_not_auto(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     _make_dataset(base, n=6)
     model_path = tmp_path / "model.joblib"
@@ -388,9 +388,12 @@ def test_whitespace_document_is_fallback(tmp_path: Path):
 
 def test_classify_file_marks_empty_as_no_extractable_text(monkeypatch):
     monkeypatch.setattr(main, "predict_category", lambda *a, **k: Prediction(FALLBACK_CATEGORY, 0.0, "fallback", []))
+    # Known doc extension but no extractable text and no user rules: extension
+    # routing still classifies it (personal-use behavior).
     decision = main.classify_file(Path("mystery.txt"), "   ", model_path=None)
-    assert decision.status == "fallback"
-    assert "no extractable text" in decision.reason
+    assert decision.status == "auto"
+    assert decision.label == "Documents"
+    assert "extension:.txt" in decision.reason
 
 
 # 13. Training/inference preprocessing consistency.
@@ -435,7 +438,7 @@ def test_cross_label_duplicates_warn(tmp_path: Path, capsys):
 
 # 15. Filename normalization.
 
-def test_filename_normalization_matches_camelcase_and_separators():
+def test_filename_normalization_matches_camelcase_and_separators(sample_rules):
     assert main.normalize_name("SATMathPractice") == main.normalize_name("sat_math_practice")
     d1 = main.classify_file(Path("SATMath.pdf"), "", model_path=Path("/missing.joblib"))
     d2 = main.classify_file(Path("SAT_Math.pdf"), "", model_path=Path("/missing.joblib"))
@@ -460,16 +463,16 @@ def test_review_output_shows_alternatives(tmp_path: Path, capsys, monkeypatch):
     assert "History" in out
 
 
-# 17. Unsupported files reported in real runs.
+# 17. Unknown-extension files reported in real runs.
 
-def test_unsupported_files_reported_in_real_run(tmp_path: Path, capsys):
+def test_unknown_extension_files_reported_in_real_run(tmp_path: Path, capsys, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
-    (base / "image.png").write_bytes(b"\x89PNG")
+    (base / "mystery.xyz").write_bytes(b"data")
     main.organize(dry_run=False, target_dir=base, history_file=tmp_path / "h.json", model_path=tmp_path / "m.joblib")
     out = capsys.readouterr().out
     assert "[SKIP]" in out
-    assert "unsupported format" in out
+    assert "unknown extension" in out
 
 
 # 18. Legacy model compatibility.

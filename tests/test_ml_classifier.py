@@ -45,6 +45,21 @@ def test_build_document_weights_filename_above_content():
     assert "refraction of light" in document
 
 
+def test_load_dataset_ignores_mixed_topic_notes_folder(tmp_path: Path):
+    base = tmp_path / "documents"
+    _make_dataset(base)
+    vault = base / "Obsidian Vault"
+    vault.mkdir()
+    (vault / "random_sat_note.txt").write_text(
+        "SAT meeting notes random mixed topics", encoding="utf-8"
+    )
+
+    dataset = load_dataset(base)
+
+    assert "Obsidian Vault" not in dataset.labels
+    assert set(dataset.labels) == {"Physics", "History"}
+
+
 def test_missing_model_falls_back_cleanly(tmp_path: Path):
     prediction = predict_category(
         tmp_path / "anything.txt", "some text", model_path=tmp_path / "missing.joblib"

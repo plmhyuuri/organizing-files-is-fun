@@ -47,6 +47,11 @@ MODEL_FORMAT_VERSION = 2
 FALLBACK_CATEGORY = "Others"
 FALLBACK_DIRS = frozenset({FALLBACK_CATEGORY, "_Review", "_Unsorted"})
 
+# Real folders that live under Documents but are not classification categories.
+# Notes vaults are collections of mixed-topic files, so training on them would
+# teach the model noise instead of a meaningful subject label.
+IGNORED_TRAIN_DIRS = frozenset({"Obsidian Vault"})
+
 # Confidence bands. These are deliberately conservative: it is better to send a
 # document to review than to misfile it. ``predict_proba`` is *not* assumed to be
 # well calibrated; ``train_model`` reports a Brier score and applies Platt
@@ -126,24 +131,68 @@ def build_document(filepath: Path, text: str, filename_weight: int = 3) -> str:
     return " ".join(part for part in parts if part).strip()
 
 
-def _iter_category_dirs(base_dir: Path) -> list[Path]:
+def _is_training_category_dir(path: Path) -> bool:
+    name = path.name
+    return (
+        path.is_dir()
+        and not name.startswith(".")
+        and name not in FALLBACK_DIRS
+        and name not in IGNORED_TRAIN_DIRS
+    )
+
+
+def _iter_category_dirs(base_dir: Path) -> list[tuple[Path, str]]:
+    """Return (directory, label) pairs for training categories.
+
+    Supports nested categories one level deep (e.g. School/Geography -> "School/Geography").
+    A top-level dir is treated as a category when it directly contains supported files.
+    Nested dirs under a non-fallback top-level dir are treated as categories when they
+    directly contain supported files.
+    """
     if not base_dir.is_dir():
         return []
-    return [
-        child
-        for child in sorted(base_dir.iterdir())
-        if child.is_dir()
-        and not child.name.startswith(".")
-        and child.name not in FALLBACK_DIRS
-    ]
+
+    found: list[tuple[Path, str]] = []
+    for child in sorted(base_dir.iterdir()):
+        if not _is_training_category_dir(child):
+            continue
+
+        has_direct_files = any(
+            p.is_file() and not p.name.startswith(".") and p.suffix.lower() in SUPPORTED_SUFFIXES
+            for p in child.iterdir()
+        )
+        if has_direct_files:
+            found.append((child, child.name))
+
+        # Nested categories (e.g. Documents/School/Geography)
+        for grandchild in sorted(child.iterdir()):
+            if not _is_training_category_dir(grandchild):
+                continue
+            has_nested_files = any(
+                p.is_file() and not p.name.startswith(".") and p.suffix.lower() in SUPPORTED_SUFFIXES
+                for p in grandchild.iterdir()
+            )
+            if has_nested_files:
+                found.append((grandchild, f"{child.name}/{grandchild.name}"))
+
+    # Deduplicate while preserving order
+    seen: set[str] = set()
+    unique: list[tuple[Path, str]] = []
+    for path, label in found:
+        if label in seen:
+            continue
+        seen.add(label)
+        unique.append((path, label))
+    return unique
 
 
 def dataset_fingerprint(base_dir: Path) -> str:
-    """Cheap fingerprint of the training files (path + size + mtime)."""
+    """Cheap fingerprint of the training files (label + path + size + mtime)."""
 
     digest = hashlib.sha256()
     base_dir = Path(base_dir)
-    for category_dir in _iter_category_dirs(base_dir):
+    for category_dir, label in _iter_category_dirs(base_dir):
+        digest.update(f"LABEL\0{label}\n".encode())
         for filepath in sorted(category_dir.iterdir()):
             if not filepath.is_file() or filepath.name.startswith("."):
                 continue
@@ -151,7 +200,7 @@ def dataset_fingerprint(base_dir: Path) -> str:
                 continue
             stat = filepath.stat()
             rel = filepath.relative_to(base_dir).as_posix()
-            digest.update(f"{rel}\0{stat.st_size}\0{int(stat.st_mtime)}\n".encode())
+            digest.update(f"{label}\0{rel}\0{stat.st_size}\0{int(stat.st_mtime)}\n".encode())
     return digest.hexdigest()
 
 
@@ -187,8 +236,7 @@ def load_dataset(
     seen: set[tuple[str, str]] = set()
     seen_any: dict[str, str] = {}
 
-    for category_dir in _iter_category_dirs(base_dir):
-        label = category_dir.name
+    for category_dir, label in _iter_category_dirs(base_dir):
         for filepath in sorted(category_dir.iterdir()):
             if not filepath.is_file() or filepath.name.startswith("."):
                 continue

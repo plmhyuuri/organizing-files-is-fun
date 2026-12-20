@@ -1,7 +1,10 @@
 from pathlib import Path
 
 import docx
+import openpyxl
 import pymupdf
+from pptx import Presentation
+from pptx.util import Inches
 
 from extractor import extract_text
 
@@ -62,3 +65,45 @@ def test_extract_corrupt_pdf_returns_empty_without_crashing(tmp_path: Path, caps
 
     assert extract_text(filepath) == ""
     assert "Could not read" in capsys.readouterr().out
+
+
+def test_extract_csv_first_rows(tmp_path: Path):
+    filepath = tmp_path / "students.csv"
+    filepath.write_text(
+        "Name,Subject,Score\nAlice,Địa Lý,9\nBob,History,8\n",
+        encoding="utf-8",
+    )
+
+    text = extract_text(filepath, max_chars=1000)
+
+    assert "Địa Lý" in text
+    assert "History" in text
+
+
+def test_extract_xlsx_first_rows_and_sheet_title(tmp_path: Path):
+    filepath = tmp_path / "rubric.xlsx"
+    workbook = openpyxl.Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Rubric"
+    worksheet.append(["Topic", "Score"])
+    worksheet.append(["Địa Lý bản đồ", 9])
+    workbook.save(str(filepath))
+    workbook.close()
+
+    text = extract_text(filepath, max_chars=1000)
+
+    assert "Rubric" in text
+    assert "Địa Lý bản đồ" in text
+
+
+def test_extract_pptx_slide_text(tmp_path: Path):
+    filepath = tmp_path / "lesson.pptx"
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    textbox = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+    textbox.text_frame.text = "IELTS Speaking Part 2"
+    presentation.save(str(filepath))
+
+    text = extract_text(filepath, max_chars=1000)
+
+    assert "IELTS Speaking Part 2" in text

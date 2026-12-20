@@ -8,6 +8,8 @@ string as "unknown", not as an error to crash on.
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from pathlib import Path
 
@@ -16,7 +18,9 @@ import pymupdf
 
 # Formats we know how to read. Anything else is skipped by the trainer and the
 # organizer instead of silently producing bad training data.
-SUPPORTED_SUFFIXES = frozenset({".pdf", ".docx", ".txt", ".md"})
+SUPPORTED_SUFFIXES = frozenset(
+    {".pdf", ".docx", ".txt", ".md", ".rtf", ".csv", ".xlsx", ".pptx"}
+)
 
 # Collapse runs of horizontal whitespace but keep paragraph breaks so headings
 # remain somewhat separated.
@@ -67,6 +71,114 @@ def _extract_plain(filepath: Path, max_chars: int) -> str:
     return filepath.read_text(encoding="utf-8", errors="replace")[:max_chars]
 
 
+def _decode_text_bytes(data: bytes) -> str:
+    """Decode a bounded byte chunk using common text encodings."""
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def _extract_csv(filepath: Path, max_chars: int) -> str:
+    """Read the first CSV rows as plain text without loading the whole file."""
+    data = filepath.read_bytes()[: max(max_chars * 4, 8192)]
+    raw = _decode_text_bytes(data)
+
+    parts: list[str] = []
+    total = 0
+    for row in csv.reader(io.StringIO(raw)):
+        cells = [cell.strip() for cell in row if cell and cell.strip()]
+        if not cells:
+            continue
+        line = " ".join(cells)
+        parts.append(line)
+        total += len(line)
+        if total >= max_chars:
+            break
+    return "\n".join(parts)
+
+
+def _extract_xlsx(filepath: Path, max_chars: int) -> str:
+    """Read first rows from the first sheets of an Excel workbook."""
+    try:
+        import openpyxl
+    except ImportError as exc:  # pragma: no cover - depends on environment
+        raise RuntimeError("openpyxl is required to read .xlsx files") from exc
+
+    workbook = openpyxl.load_workbook(filepath, read_only=True, data_only=True)
+    parts: list[str] = []
+    total = 0
+    try:
+        for worksheet in workbook.worksheets[:2]:
+            if total >= max_chars:
+                break
+            parts.append(worksheet.title)
+            for row in worksheet.iter_rows(values_only=True, max_row=15, max_col=30):
+                cells: list[str] = []
+                for value in row:
+                    if value is None:
+                        continue
+                    text = str(value).strip()
+                    if text:
+                        cells.append(text)
+                if not cells:
+                    continue
+                line = " ".join(cells)
+                parts.append(line)
+                total += len(line)
+                if total >= max_chars:
+                    break
+    finally:
+        workbook.close()
+    return "\n".join(parts)
+
+
+def _extract_pptx(filepath: Path, max_chars: int) -> str:
+    """Read text from the first slides of a PowerPoint file."""
+    try:
+        from pptx import Presentation
+    except ImportError as exc:  # pragma: no cover - depends on environment
+        raise RuntimeError("python-pptx is required to read .pptx files") from exc
+
+    presentation = Presentation(str(filepath))
+    parts: list[str] = []
+    total = 0
+    for slide in list(presentation.slides)[:6]:
+        slide_parts: list[str] = []
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                for paragraph in shape.text_frame.paragraphs:
+                    text = paragraph.text.strip()
+                    if text:
+                        slide_parts.append(text)
+            if getattr(shape, "has_table", False):
+                for row in shape.table.rows:
+                    cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                    if cells:
+                        slide_parts.append(" ".join(cells))
+        if not slide_parts:
+            continue
+        parts.extend(slide_parts)
+        total += sum(len(part) for part in slide_parts)
+        if total >= max_chars:
+            break
+    return "\n".join(parts)
+
+
+def _extract_rtf(filepath: Path, max_chars: int) -> str:
+    """Best-effort plain-text extraction from RTF (no extra dependency)."""
+    raw = filepath.read_text(encoding="utf-8", errors="replace")
+    # Remove fonttbl/colortbl/... groups crudely and control words.
+    text = re.sub(r"\{\\[^{}]*\}", " ", raw)
+    text = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes.fromhex(m.group(1)).decode("latin-1", errors="ignore"), text)
+    text = re.sub(r"\\par[d]?|\\line", "\n", text)
+    text = re.sub(r"\\[a-zA-Z]+-?\d* ?", " ", text)
+    text = text.replace("{", " ").replace("}", " ")
+    return text[:max_chars]
+
+
 def extract_text(filepath: Path, max_chars: int = 1000) -> str:
     """Return up to ``max_chars`` characters of text from a supported file.
 
@@ -90,6 +202,14 @@ def extract_text(filepath: Path, max_chars: int = 1000) -> str:
             raw = _extract_pdf(filepath, max_chars)
         elif suffix == ".docx":
             raw = _extract_docx(filepath, max_chars)
+        elif suffix == ".csv":
+            raw = _extract_csv(filepath, max_chars)
+        elif suffix == ".xlsx":
+            raw = _extract_xlsx(filepath, max_chars)
+        elif suffix == ".pptx":
+            raw = _extract_pptx(filepath, max_chars)
+        elif suffix == ".rtf":
+            raw = _extract_rtf(filepath, max_chars)
         else:
             raw = _extract_plain(filepath, max_chars)
     except Exception as exc:  # noqa: BLE001 - one bad file must not stop a batch

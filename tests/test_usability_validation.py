@@ -20,7 +20,7 @@ def _make_dataset(base: Path, n: int = 6) -> None:
         _write(base, f"History/history_{i}.txt", f"revolution empire treaty century government {i}")
 
 
-def test_undo_restores_only_latest_batch_by_default(tmp_path: Path):
+def test_undo_restores_only_latest_batch_by_default(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     history = tmp_path / "history.json"
@@ -55,7 +55,7 @@ def test_undo_restores_only_latest_batch_by_default(tmp_path: Path):
     assert json.loads(history.read_text()) == []
 
 
-def test_undo_all_batches_restores_everything(tmp_path: Path):
+def test_undo_all_batches_restores_everything(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     history = tmp_path / "history.json"
@@ -71,7 +71,7 @@ def test_undo_all_batches_restores_everything(tmp_path: Path):
     assert json.loads(history.read_text()) == []
 
 
-def test_undo_specific_batch_id(tmp_path: Path):
+def test_undo_specific_batch_id(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     history = tmp_path / "history.json"
@@ -197,7 +197,7 @@ def test_unrelated_document_not_forced_into_unrelated_category(tmp_path: Path):
         assert pred.confidence >= 0.70
 
 
-def test_filename_only_rule_match_does_not_claim_content_classification(tmp_path: Path, capsys):
+def test_filename_only_rule_match_does_not_claim_content_classification(tmp_path: Path, capsys, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     (base / "SAT_practice.pdf").write_bytes(b"")  # empty pdf -> unreadable/empty extract
@@ -210,7 +210,7 @@ def test_filename_only_rule_match_does_not_claim_content_classification(tmp_path
     assert "no extractable text" in out.lower()
 
 
-def test_symlink_file_is_skipped_or_handled_safely(tmp_path: Path):
+def test_symlink_file_is_skipped_or_handled_safely(tmp_path: Path, sample_rules):
     base = tmp_path / "docs"
     base.mkdir()
     target = tmp_path / "outside.txt"

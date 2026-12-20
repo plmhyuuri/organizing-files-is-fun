@@ -20,17 +20,50 @@ def test_get_unique_destination_avoids_overwrite(tmp_path: Path):
     assert not destination.exists()
 
 
-def test_classify_file_rule_and_ml_agree():
+def test_user_rule_matches_whole_tokens_only(monkeypatch):
+    monkeypatch.setattr(main, "RULES", {"School/ICT": ["it", "ict"]})
+
+    assert main.match_user_rule("literature notes", rules=main.RULES)[0] is None
+    assert main.match_user_rule("unit 1 overview", rules=main.RULES)[0] is None
+    assert main.match_user_rule("digital sat practice", rules=main.RULES)[0] is None
+    assert main.match_user_rule("ICT basics", rules=main.RULES)[0] == "School/ICT"
+
+
+def test_filename_rule_beats_content_rule(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "RULES",
+        {"SAT": ["dsat", "sat"], "School/History": ["history"]},
+    )
+
+    label, reason = main.match_user_rule(
+        "dsat practice history of art",
+        rules=main.RULES,
+        filename="DSAT Reading",
+    )
+    assert label == "SAT"
+    assert "filename" in reason
+
+    # Competing content-only signals tie -> no guess.
+    label, _ = main.match_user_rule(
+        "history and science article",
+        rules={"School/History": ["history"], "School/Science": ["science"]},
+    )
+    assert label is None
+
+
+def test_classify_file_rule_and_ml_agree(sample_rules):
     decision = main.classify_file(
         Path("sat_math.txt"),
         "collegeboard practice",
         model_path=Path("/nonexistent/model.joblib"),
     )
+    # Extension maps .txt -> Documents, but user rule "sat" is more specific.
     assert decision.label == "SAT"
     assert decision.status == "auto"
 
 
-def test_classify_file_conflict_sends_to_review(monkeypatch):
+def test_classify_file_conflict_sends_to_review(monkeypatch, sample_rules):
     monkeypatch.setattr(
         main,
         "predict_category",
@@ -44,7 +77,7 @@ def test_classify_file_conflict_sends_to_review(monkeypatch):
     assert "conflict" in decision.reason
 
 
-def test_classify_file_unconfident_ml_keeps_rule(monkeypatch):
+def test_classify_file_unconfident_ml_keeps_rule(monkeypatch, sample_rules):
     monkeypatch.setattr(
         main,
         "predict_category",
@@ -57,7 +90,7 @@ def test_classify_file_unconfident_ml_keeps_rule(monkeypatch):
     assert decision.status == "auto"
 
 
-def test_dry_run_does_not_move_files(tmp_path: Path):
+def test_dry_run_does_not_move_files(tmp_path: Path, sample_rules):
     base = tmp_path / "organizer"
     _rule_dataset(base)
     history = tmp_path / "history.json"
@@ -75,7 +108,7 @@ def test_dry_run_does_not_move_files(tmp_path: Path):
     assert not history.exists()
 
 
-def test_organize_and_undo_round_trip(tmp_path: Path):
+def test_organize_and_undo_round_trip(tmp_path: Path, sample_rules):
     base = tmp_path / "organizer"
     _rule_dataset(base)
     history = tmp_path / "history.json"
@@ -99,7 +132,7 @@ def test_organize_and_undo_round_trip(tmp_path: Path):
     assert history.read_text(encoding="utf-8").strip() == "[]"
 
 
-def test_undo_collision_does_not_overwrite(tmp_path: Path):
+def test_undo_collision_does_not_overwrite(tmp_path: Path, sample_rules):
     base = tmp_path / "organizer"
     base.mkdir()
     (base / "sat_math.txt").write_text("collegeboard practice", encoding="utf-8")
