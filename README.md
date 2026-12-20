@@ -95,7 +95,7 @@ Scanned/image-only PDFs contain no extractable text. They are treated as documen
 **Requirements:** Python 3.10+.
 
 ```bash
-git clone https://github.com/<your-username>/organizing-files-is-fun.git
+git clone https://github.com/plmhyuuri/organizing-files-is-fun.git
 cd organizing-files-is-fun
 
 python -m venv .venv
