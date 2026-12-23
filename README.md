@@ -6,8 +6,8 @@ Everything runs on your machine: extraction, classification, and model storage a
 
 ## Read this before running anything
 
-- `python main.py` with no `--run` is a **preview only**. It does not move files, create folders, write history, or create a lock file. Use it to inspect what *would* happen.
-- `python main.py --run` **actually moves files**. Files are taken from `--target` and sent to destination folders such as `~/Pictures`, `~/Videos`, `~/Audios`, `~/Archives`, or `~/Documents/<subfolder>`.
+- `orgfile` with no `--run` is a **preview only**. It does not move files, create folders, write history, create a lock file, or migrate legacy state. Use it to inspect what *would* happen.
+- `orgfile --run` **actually moves files**. Files are taken from `--target` and sent to destination folders such as `~/Pictures`, `~/Videos`, `~/Audios`, `~/Archives`, or `~/Documents/<subfolder>`.
 - `--target` is scanned **one level deep**. Files inside subdirectories of `--target` are never processed.
 - The preview is a proposal, not a guarantee. Inspect the printed destination of every file before using `--run`.
 - `--undo` only reverses moves recorded in the chosen history file. It does not undo unrelated file changes, and if a file's original path is now occupied it is restored under a unique name (e.g. `file_1.pdf`).
@@ -17,12 +17,14 @@ Everything runs on your machine: extraction, classification, and model storage a
 
 Run these commands from the project directory with the virtual environment activated (see [Installation](#installation)).
 
-1. Install dependencies:
+1. Install the package (plus optional PDF extraction if needed):
 
    ```bash
    python -m venv .venv
    source .venv/bin/activate
-   pip install -r requirements.txt
+   pip install -e .
+   # Optional: enable PDF text extraction
+   pip install -e ".[pdf]"
    ```
 
 2. Create a temporary test directory:
@@ -41,7 +43,7 @@ Run these commands from the project directory with the virtual environment activ
 4. Preview what would happen. No `--run`, so this is a dry-run:
 
    ```bash
-   python main.py --target ~/file-sorter-test --history ~/file-sorter-test-history.json
+   orgfile --target ~/file-sorter-test --history ~/file-sorter-test-history.json
    ```
 
 5. Read the `[DRY RUN]`, `[REVIEW]`, and `[SKIP]` lines. Confirm that each proposed destination is correct.
@@ -49,13 +51,13 @@ Run these commands from the project directory with the virtual environment activ
 6. Apply the same decisions:
 
    ```bash
-   python main.py --run --target ~/file-sorter-test --history ~/file-sorter-test-history.json
+   orgfile --run --target ~/file-sorter-test --history ~/file-sorter-test-history.json
    ```
 
 7. If the result is wrong, undo the latest batch from that same history file:
 
    ```bash
-   python main.py --undo --history ~/file-sorter-test-history.json
+   orgfile --undo --history ~/file-sorter-test-history.json
    ```
 
 Use a dedicated history file for tests, as shown above. The default history file is shared by all targets, so mixing test runs with real runs can make `--undo` restore the wrong batch.
@@ -75,6 +77,8 @@ Use a dedicated history file for tests, as shown above. The default history file
 
 Text extraction supports: `.pdf`, `.docx`, `.txt`, `.md`, `.rtf`, `.csv`, `.xlsx`, `.pptx`.
 
+PDF text extraction is optional and requires the `pdf` extra (`pip install -e ".[pdf]"`). Without it, `.pdf` files are still routed by extension/filename rules, but content extraction prints a warning and returns no text.
+
 Extraction is intentionally bounded:
 
 | Format | What is read |
@@ -92,7 +96,7 @@ Scanned/image-only PDFs contain no extractable text. They are treated as documen
 
 ## Installation
 
-**Requirements:** Python 3.10+.
+**Requirements:** Python 3.11+ (required by the pinned scientific dependencies).
 
 ```bash
 git clone https://github.com/plmhyuuri/organizing-files-is-fun.git
@@ -101,14 +105,36 @@ cd organizing-files-is-fun
 python -m venv .venv
 source .venv/bin/activate
 
-pip install -r requirements.txt
+pip install -e .
+# Optional PDF extraction support:
+pip install -e ".[pdf]"
 ```
+
+This installs the `orgfile` command. You can also run `python -m organizing_files_is_fun` from the checkout; the old `python main.py` entry point remains as a compatibility wrapper.
 
 For tests/development:
 
 ```bash
 pip install -r requirements-dev.txt
+pip install --no-deps -e .
 ```
+
+### State location and legacy migration
+
+Application state is stored under the XDG data directory:
+
+```text
+${XDG_DATA_HOME:-~/.local/share}/organizing_files_is_fun/
+  history.json
+  rules.json
+  model.joblib
+  docs_model.joblib
+  history.json.lock / history.json.journal.json   # shared undo lock and move journal
+```
+
+`XDG_DATA_HOME` must be an absolute path; empty, relative, or `~`-prefixed values fall back to `~/.local/share`.
+
+Before the first non-preview command after upgrading, the old flat files directly under `~/.local/share/` (`file_sorter_history.json` plus its journal/lock/backups, `file_sorter_rules.json`, `file_sorter_model.joblib`, and `file_sorter_docs_model.joblib`) are migrated into that directory. Contents are verified, migrated state files use `0600` permissions, and legacy sources are removed only after the new copies are safely published. Existing destination files are never overwritten: both copies are preserved with a warning. Legacy symlinks are skipped without being followed. Dry-run preview does not perform migration or create state files. A successful migration is recorded in `.history.json.migration.json`; destination conflicts and skipped non-regular paths are recorded there too and are not retried automatically, so resolve them manually if needed.
 
 ## What `--target` means
 
@@ -178,18 +204,18 @@ The first pass produces an initial decision, usually a broad destination such as
 
 ### Keyword rules
 
-Rules are optional and stored in `~/.local/share/file_sorter_rules.json` by default.
+Rules are optional and stored in `~/.local/share/organizing_files_is_fun/rules.json` by default (or under `$XDG_DATA_HOME/organizing_files_is_fun/rules.json` when `XDG_DATA_HOME` is set).
 
 Configure them interactively:
 
 ```bash
-python main.py --setup-rules
+orgfile --setup-rules
 ```
 
 Show the current rules:
 
 ```bash
-python main.py --show-rules
+orgfile --show-rules
 ```
 
 Example rules file:
@@ -247,8 +273,8 @@ A document routed to `Documents` by extension or name rules can still land in `~
 Training learns category names from folder names. It **only reads** your documents; it does not move, rename, or rewrite them. It writes a model file.
 
 ```bash
-python main.py --train --target /path/to/sorted_docs
-python main.py --evaluate --target /path/to/sorted_docs
+orgfile --train --target /path/to/sorted_docs
+orgfile --evaluate --target /path/to/sorted_docs
 ```
 
 ### Which folders and files become training examples
@@ -309,9 +335,11 @@ Good evaluation numbers do not guarantee good real-world results. Always preview
 
 | Situation | Model file used |
 |---|---|
-| Default `--model` | `~/.local/share/file_sorter_model.joblib` |
-| `--train`/`--evaluate` with `--target ~/Documents` and no explicit `--model` | `~/.local/share/file_sorter_docs_model.joblib` |
-| Organizer's document subfolder pass | `--docs-model`, default `~/.local/share/file_sorter_docs_model.joblib` |
+| Default `--model` | `~/.local/share/organizing_files_is_fun/model.joblib` |
+| `--train`/`--evaluate` with `--target ~/Documents` and no explicit `--model` | `~/.local/share/organizing_files_is_fun/docs_model.joblib` |
+| Organizer's document subfolder pass | `--docs-model`, default `~/.local/share/organizing_files_is_fun/docs_model.joblib` |
+
+All state paths live under `$XDG_DATA_HOME/organizing_files_is_fun/` when `XDG_DATA_HOME` is set to an absolute path.
 
 The organizer warns if the documents model looks stale compared with the `--documents-root` folders. Retrain after adding, removing, renaming, or moving category folders.
 
@@ -321,13 +349,13 @@ Real runs (`--run`) append one record per moved file to the history JSON. Each r
 
 ```bash
 # Undo only the latest pending batch (default)
-python main.py --undo --history ~/.local/share/file_sorter_history.json
+orgfile --undo --history ~/.local/share/organizing_files_is_fun/history.json
 
 # Undo all pending batches
-python main.py --undo --all-batches --history ~/.local/share/file_sorter_history.json
+orgfile --undo --all-batches --history ~/.local/share/organizing_files_is_fun/history.json
 
 # Undo one specific batch
-python main.py --undo --batch-id <batch_id> --history ~/.local/share/file_sorter_history.json
+orgfile --undo --batch-id <batch_id> --history ~/.local/share/organizing_files_is_fun/history.json
 ```
 
 | Command | What it restores | Other batches |
@@ -339,11 +367,12 @@ python main.py --undo --batch-id <batch_id> --history ~/.local/share/file_sorter
 Undo limitations:
 
 - It only reverses moves recorded in the chosen history file. It does not undo unrelated filesystem changes.
-- If you manually moved/renamed a file after organizing, undo may fail or restore it somewhere unexpected.
-- If the original path is now occupied, undo restores to a unique suffixed name such as `file_1.pdf` instead of overwriting.
-- If the recorded destination is missing or no longer a regular file, that entry stays pending for a later retry.
+- New history records store absolute paths plus file identity metadata (and a SHA-256 digest for verified cross-filesystem copies).
+- If a recorded destination was replaced, changed, or turned into a symlink, undo leaves that entry pending instead of moving the unrelated file. Legacy records without identity metadata are still restored on a best-effort basis when their paths are absolute.
+- Legacy history records with relative paths are not restored automatically because their original working directory is unknown; they remain pending with a warning.
+- If the original path is now occupied, undo reserves a unique suffixed name such as `file_1.pdf` atomically instead of overwriting.
 - Unresolved entries remain in history and are reported as a partial undo.
-- The history file must still exist and be readable. Invalid JSON is backed up as `*.corrupt`; invalid individual entries may be preserved in a `*.invalid` sidecar.
+- The history file must still exist and be readable. Invalid JSON is preserved under a unique `*.corrupt` backup; invalid individual entries may be preserved in a unique `*.invalid` sidecar. If a backup cannot be written, the operation stops before changing history.
 - Undo does not remove destination folders that were created during `--run`.
 
 Use the same `--history` path for the run and the undo. The default path is shared across all targets and batches.
@@ -352,41 +381,44 @@ Use the same `--history` path for the run and the undo. The default path is shar
 
 Verified against the application source:
 
-- Text extraction happens locally in `extractor.py`.
-- Classification happens locally with scikit-learn/joblib in `ml_classifier.py`.
-- Model files are stored locally under `~/.local/share/` by default.
+- Text extraction happens locally in `organizing_files_is_fun/extractor.py`.
+- Classification happens locally with scikit-learn/joblib in `organizing_files_is_fun/ml_classifier.py`.
+- Model files are stored locally under `$XDG_DATA_HOME/organizing_files_is_fun/` (default `~/.local/share/organizing_files_is_fun/`).
 - Extracted document text is not transmitted anywhere by the application.
 - There are no telemetry calls or runtime HTTP/network requests in the application code.
 
 The model file stores the fitted TF-IDF/logistic-regression parameters and metadata such as class names, sample count, training time, and a fingerprint of training paths/sizes/timestamps. It does not store your extracted document text.
 
-Installing dependencies with `pip install -r requirements.txt` normally contacts a package index; that is the only expected network step.
+Installing dependencies with `pip install -e .` (and optionally `-e ".[pdf]"`) or `pip install -r requirements-dev.txt` normally contacts a package index; that is the only expected network step.
 
 ## Command side effects
 
 | Command | Filesystem changes | Config / model / history changes | Moves documents? |
 |---|---|---|---|
-| `--show-rules` | None | None | No |
-| Default preview (no `--run`) | None: no folders, lock file, or history are created | None | No |
-| `--run` | Creates destination folders; moves files; creates and removes `<target>/.file_sorter.lock` | Appends move records to history | **Yes** |
-| `--train` | None to your documents | Writes or overwrites the model file | No |
-| `--evaluate` | None | None | No |
-| `--setup-rules` | None to your documents | Writes the rules file only if you choose "Save and exit" | No |
-| `--undo` | Moves recorded files back; may create a missing parent folder for an original path | Rewrites the history file with unresolved entries | **Yes** (restores) |
+| `--show-rules` | One-time legacy state migration may write XDG state | None to rules | No |
+| Default preview (no `--run`) | None: no folders, lock file, history, or migration are created | None | No |
+| `--run` | Creates destination folders; moves files; keeps `<target>/.file_sorter.lock`; one-time legacy migration | Appends move records to history; updates a short-lived move journal | **Yes** |
+| `--train` | One-time legacy migration only; does not modify your documents | Writes or overwrites the model file | No |
+| `--evaluate` | One-time legacy migration only | None to model/history | No |
+| `--setup-rules` | One-time legacy migration only; does not modify your documents | Writes the rules file only if you choose "Save and exit" | No |
+| `--undo` | Moves recorded files back; may create a missing parent folder for an original path; one-time legacy migration | Rewrites the history file with unresolved entries | **Yes** (restores) |
 
-A per-target lock file, `<target>/.file_sorter.lock`, prevents concurrent **real runs** against the same target. It is not created during dry-run.
+A per-target lock file, `<target>/.file_sorter.lock`, prevents concurrent **real runs** against the same target. A shared history lock (`<history>.lock`) also serializes real runs and `--undo` that use the same history file. Lock files are kept rather than deleted and are not created during dry-run.
+
+On the first non-preview command after upgrading, legacy flat state under `~/.local/share/` is migrated into the XDG state directory before the command runs. Destination conflicts and non-regular legacy paths are reported as warnings, recorded in the migration marker, and are not retried automatically; resolve them manually if needed. Hard migration errors stop the command without removing the legacy source.
 
 ## Important CLI options
 
 | Option | Default | Purpose |
 |---|---|---|
+| `--version` | — | Print the installed version and exit |
 | `--target` | `~/Downloads` | Directory to organize, train, or evaluate |
 | `--run` | Off | Actually move files; without it, only preview |
-| `--history` | `~/.local/share/file_sorter_history.json` | Undo log path |
-| `--rules-file` | `~/.local/share/file_sorter_rules.json` | Keyword rules JSON path |
-| `--model` | `~/.local/share/file_sorter_model.joblib` | Generic model path |
+| `--history` | `~/.local/share/organizing_files_is_fun/history.json` (XDG) | Undo log path |
+| `--rules-file` | `~/.local/share/organizing_files_is_fun/rules.json` (XDG) | Keyword rules JSON path |
+| `--model` | `~/.local/share/organizing_files_is_fun/model.joblib` (XDG) | Generic model path |
 | `--documents-root` | `~/Documents` | Root folder for document subfolder destinations |
-| `--docs-model` | `~/.local/share/file_sorter_docs_model.joblib` | Model for document subfolder classification |
+| `--docs-model` | `~/.local/share/organizing_files_is_fun/docs_model.joblib` (XDG) | Model for document subfolder classification |
 | `--docs-max-chars` | `4000` | Maximum characters read from the start of a document for subfolder classification |
 | `--setup-rules` | Off | Interactively edit keyword rules |
 | `--show-rules` | Off | Print keyword rules and exit |
@@ -396,13 +428,35 @@ A per-target lock file, `<target>/.file_sorter.lock`, prevents concurrent **real
 | `--all-batches` | Off | With `--undo`, restore all pending batches |
 | `--batch-id` | None | With `--undo`, restore only that batch |
 
+Action flags (`--run`, `--undo`, `--train`, `--evaluate`, `--setup-rules`, `--show-rules`) are mutually exclusive. `--all-batches` and `--batch-id` require `--undo` and cannot be combined. `--docs-max-chars` must be a positive integer.
+
+## Exit codes
+
+- `0` — the command completed successfully, including a preview, an undo with nothing pending, a clean undo, or a recoverable corrupt history file that was safely backed up with a warning.
+- `1` — the command could not complete safely or fully, such as legacy migration failure, unreadable rules or journal, a history read failure, failure to write a corrupt/invalid history backup, missing or unreadable target directory, failed training/evaluation, unknown `--batch-id`, or a partial undo. Diagnostics are printed with `[ERROR]` or `[WARN]`.
+- `2` — invalid CLI usage (argparse), such as conflicting action flags, `--all-batches` without `--undo`, or non-positive `--docs-max-chars`.
+
+Corrupt history JSON or invalid top-level history structure that can be preserved in a unique `*.corrupt` backup is treated as recoverable: the tool prints `[WARN]`, continues, and returns `0` if the rest of the command succeeds (an undo with no remaining entries prints `Nothing to undo.`). Invalid individual entries preserved in a unique `*.invalid` sidecar follow the same rule. If the history file cannot be read (for example, a permission error or a directory in place of the file) or a backup cannot be written, the command stops before changing history and returns `1`.
+
+`orgfile`, `python -m organizing_files_is_fun`, and the compatibility `python main.py` entry point propagate the same exit codes.
+
 ## Safety details and limitations
 
-- Dry-run does not move files, create folders, write history, or create a lock file.
+- Dry-run does not move files, create folders, write history, create a lock file, or migrate legacy state.
+- Legacy state migration never overwrites existing destination files, never follows symlinks, verifies copied bytes, and removes legacy sources only after publication.
 - Moves never overwrite an existing file; a unique suffix is used instead.
+- Destination paths are reserved atomically, and rollback/cleanup only deletes files that still match the recorded reservation identity.
 - Folder creation is refused if a file already exists where a category folder is needed.
-- Successfully completed moves are written to history incrementally, so a mid-run failure leaves earlier moves recoverable.
+- Symlinks inside the target and training dataset are skipped; text extraction refuses symlinks; undo refuses a symlink where the moved file should be.
+- Lock creation does not follow symlinks and verifies the opened lock is a regular file.
+- State files (history, rules, model, journal, backups) are written through securely created same-directory temporary files, restricted permissions, and atomic replacement.
+- A lightweight journal records each move before filesystem changes. If a run is interrupted, the next real run or undo verifies and finishes or rolls back the operation; ambiguous states stop with the journal preserved.
+- Cross-filesystem moves copy to a verified temporary file (size, stable source identity, and SHA-256 content match), promote atomically, and only then delete the source. Partial copies are cleaned up only when ownership is proven.
+- Configured history, rules, model, lock, journal, and backup files are excluded from organization by canonical path, not only by extension.
 - Only immediate files in `--target` are organized; subdirectories are not traversed.
+- Filesystem identity/hash checks reduce risk but cannot eliminate the final race against a non-cooperating process modifying a file between verification and rename; legacy history records without identity metadata cannot be proven unmodified.
+- Cross-filesystem copies preserve file mode and timestamps; ownership, ACLs, and extended attributes are not preserved.
+- Journal recovery fails closed on unreadable/ambiguous state and requires manual inspection rather than guessing.
 - Classification quality depends on your data. Small or imbalanced datasets can be unreliable.
 - Keyword rules are heuristics. Tune them in the rules file (`--setup-rules`), not in application code.
 - Cross-label duplicate detection is exact-content based, not semantic.
@@ -413,16 +467,35 @@ A per-target lock file, `<target>/.file_sorter.lock`, prevents concurrent **real
 - **"Another organizer run appears to be active"**: wait for the other run to finish. Only remove `<target>/.file_sorter.lock` if you are sure no run is active.
 - **"Cannot create category folder ..."**: a file exists with the same name as a needed category folder. Rename or move that file manually.
 - **Model stale/fingerprint warning**: retrain with `--train` using the correct training directory.
-- **No Documents subfolder model found**: rules still work; uncertain documents go to `~/Documents/Others`. Train with `python main.py --train --target ~/Documents`.
+- **No Documents subfolder model found**: rules still work; uncertain documents go to `~/Documents/Others`. Train with `orgfile --train --target ~/Documents`.
 - **Many `[REVIEW]` or `[SKIP]` results**: add more representative examples, retrain, and/or improve keyword rules. Do not lower confidence thresholds just to force moves.
 - **Undo restored to a `_1` name**: the original path was occupied, so undo used a unique name to avoid overwriting.
 
 ## Development
 
-Run tests:
+Project layout:
+
+- `organizing_files_is_fun/main.py` — CLI flow, organization/undo orchestration, and journaled move transactions.
+- `organizing_files_is_fun/paths.py` — XDG state paths and one-time legacy migration.
+- `organizing_files_is_fun/fs_safety.py` — atomic writes, locking, reservations, identity checks, and verified copies.
+- `organizing_files_is_fun/extractor.py` — bounded text extraction, with lazy optional PDF support.
+- `organizing_files_is_fun/ml_classifier.py` — local training, evaluation, and prediction.
+- `organizing_files_is_fun/rules.py` — keyword-rule validation, persistence, and matching.
+- `organizing_files_is_fun/cli.py` — argument parser construction and option validation.
+- Root `main.py`, `extractor.py`, `ml_classifier.py`, and `fs_safety.py` — compatibility wrappers aliasing the package modules.
+
+Install development dependencies and the editable package:
 
 ```bash
-.venv/bin/python -m pytest -q
+pip install -r requirements-dev.txt
+pip install --no-deps -e .
 ```
 
-The test suite uses temporary directories and should not touch your real files.
+Run tests and byte-compile checks:
+
+```bash
+.venv/bin/python -m pytest -q -p no:cacheprovider
+.venv/bin/python -m compileall -q organizing_files_is_fun tests
+```
+
+The test suite uses temporary directories and should not touch your real files. The CI workflow in `.github/workflows/ci.yml` runs the tests on supported Python versions and builds/smoke-tests the wheel. Release history is recorded in `CHANGELOG.md`.

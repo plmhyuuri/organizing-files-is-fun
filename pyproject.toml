@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "organizing-files-is-fun"
+version = "1.0.0"
+description = "Local-first CLI for organizing study files with rules and a lightweight classifier."
+readme = "README.md"
+requires-python = ">=3.11"
+keywords = ["files", "organizer", "documents", "local-first", "cli"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Desktop Environment :: File Managers",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "python-docx>=1.2.0",
+    "openpyxl>=3.1.5",
+    "python-pptx>=1.0.2",
+    "scikit-learn>=1.9.1",
+    "joblib>=1.6.0",
+    "numpy>=1.24.1",
+]
+
+[project.optional-dependencies]
+pdf = ["pymupdf>=2.2"]
+
+[project.urls]
+Repository = "https://github.com/plmhyuuri/organizing-files-is-fun"
+
+[project.scripts]
+orgfile = "organizing_files_is_fun.main:main"
+
+[tool.setuptools.packages.find]
+include = ["organizing_files_is_fun*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
