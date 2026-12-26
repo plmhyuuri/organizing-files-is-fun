@@ -1,0 +1,25 @@
+pkgbase = organizing-files-is-fun
+	pkgdesc = Local-first CLI for organizing study files with rules and a lightweight classifier
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/plmhyuuri/organizing-files-is-fun
+	arch = any
+	license = MIT
+	checkdepends = python-pytest
+	checkdepends = python-pymupdf
+	makedepends = python-build
+	makedepends = python-installer
+	makedepends = python-wheel
+	makedepends = python-setuptools
+	depends = python
+	depends = python-docx
+	depends = python-openpyxl
+	depends = python-pptx
+	depends = python-scikit-learn
+	depends = python-joblib
+	depends = python-numpy
+	optdepends = python-pymupdf: PDF text extraction
+	source = organizing-files-is-fun-1.0.0.tar.gz::https://github.com/plmhyuuri/organizing-files-is-fun/archive/refs/tags/v1.0.0.tar.gz
+	sha256sums = 67bfbf76d2832a02149122174daf9bdd33eb3d4947d8e902c357470bcd5c203d
+
+pkgname = organizing-files-is-fun
